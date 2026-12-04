@@ -13,17 +13,21 @@ function extractJson(text) {
   return JSON.parse(match ? match[0] : cleaned);
 }
 
-const PROMPT = `Estos archivos son de una compra de publicidad de una joyería: puede venir la factura o recibo de la plataforma de anuncios (Meta/Facebook/Instagram Ads, Google Ads, TikTok Ads), el comprobante de un pago o transferencia por el servicio, o ambos juntos.
+const PROMPT = `Estos archivos son de una compra de publicidad de una joyería: puede venir la factura o cuenta de cobro (de la plataforma de anuncios, de un influencer, de un proveedor de eventos, etc.), el comprobante de un pago o transferencia (voucher/Nequi/Daviplata/consignación), o ambos juntos.
+
+Es NORMAL que la factura/cuenta de cobro traiga una fecha distinta a la del comprobante de pago (el cobro se emite un día y se paga otro), y que el pago sea solo un ABONO (ej. 50% para iniciar la producción/el servicio) en vez del valor total de la factura — en ningún caso se trata de un error, simplemente extrae lo que corresponda:
+- Si hay comprobante de pago, usa SU fecha para "fecha" (es cuándo realmente salió el dinero) y SU valor para "costo" (lo efectivamente pagado en esta transacción, aunque sea menor al total de la factura). Si solo hay factura/cuenta de cobro sin comprobante, usa la fecha y el valor total de esa factura.
+- Si el valor pagado es menor al valor total de la factura/cuenta de cobro (un abono), dilo en la descripción (ej. "Abono 50% — ...").
 
 Extrae los datos y responde EXCLUSIVAMENTE en formato JSON (sin texto adicional, sin fila de código) con esta estructura exacta:
 {
-  "fecha": fecha en que se hizo la publicidad o el pago, en formato "YYYY-MM-DD", o null si no aparece,
+  "fecha": fecha del pago (o de la factura si no hay comprobante de pago separado), en formato "YYYY-MM-DD", o null si no aparece,
   "medio": el tipo de canal o concepto de este gasto publicitario. Si es claramente una de estas plataformas, usa EXACTO ese nombre: ${JSON.stringify(MEDIOS_CONOCIDOS)}. Si no es ninguna de esas (ej. patrocinio de un evento, pago a un influencer o comunicador social, vallas, prensa escrita, activación en punto de venta, etc.), NO escribas "Otro" — en su lugar escribe un nombre corto y específico para ese tipo de gasto (2-4 palabras, con mayúscula inicial, SIN fechas, SIN montos, SIN nombres propios de personas), para que gastos futuros del mismo tipo se puedan agrupar bajo el mismo nombre. Ejemplos de ese caso: "Patrocinio de evento", "Influencer", "Vallas publicitarias", "Prensa escrita",
-  "costo": número entero en pesos colombianos (el valor total pagado, sin puntos ni comas ni símbolo $), o null si no aparece,
-  "descripcion": texto breve (ej. nombre de la campaña, concepto del pago o "Pauta en Instagram — promo septiembre"), o null si no hay nada claro,
+  "costo": número entero en pesos colombianos — lo efectivamente pagado en ESTA transacción según el comprobante de pago (o el total de la factura si no hay comprobante separado), sin puntos ni comas ni símbolo $, o null si no aparece,
+  "descripcion": texto breve (ej. nombre de la campaña o concepto del pago), agregando "Abono" al inicio si el pago es parcial frente al total de la factura, o null si no hay nada claro,
   "confianza": "Alta", "Media" o "Baja" según qué tan seguro estás de los valores extraídos
 }
-Si hay varios archivos y se contradicen en algún dato, prioriza el de la factura/recibo de la plataforma de anuncios sobre el comprobante de pago. No inventes datos que no aparezcan — usa null.`;
+No inventes datos que no aparezcan — usa null. Responde SIEMPRE con el JSON completo y bien cerrado, sin cortarlo.`;
 
 export async function POST(request) {
   try {
@@ -85,7 +89,7 @@ export async function POST(request) {
       },
       body: JSON.stringify({
         model: 'claude-sonnet-5',
-        max_tokens: 600,
+        max_tokens: 1024,
         messages: [{ role: 'user', content: [...bloques, { type: 'text', text: PROMPT }] }],
       }),
     });
