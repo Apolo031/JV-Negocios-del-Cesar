@@ -70,13 +70,64 @@ function monthKeyShort(key) {
 }
 
 export default function PublicidadPage() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, getIdToken } = useAuth();
   const { publicidad, pendientes, addPublicidad, deletePublicidad, addPendiente, togglePendiente, deletePendiente } = useData();
 
   const [filterBranch, setFilterBranch] = useState('__ALL__');
   const [form, setForm] = useState({ branch: BRANCHES[0], fecha: '', medio: 'Facebook', costo: '', desc: '' });
   const [files, setFiles] = useState([]);
+  const [uploadedFiles, setUploadedFiles] = useState([]); // ya subidos a Storage, listos para guardar con el registro
   const [uploading, setUploading] = useState(false);
+  const [extrayendo, setExtrayendo] = useState(false);
+  const [errorExtraccion, setErrorExtraccion] = useState('');
+
+  /**
+   * Sube de una vez el PDF/comprobante elegido (así ya queda listo para
+   * guardarlo con el registro) y le pide a la IA que lea fecha, medio, costo
+   * y descripción — la sucursal la sigue eligiendo la persona a mano, porque
+   * el archivo no siempre la deja clara.
+   */
+  async function handleFilesChange(e) {
+    const elegidos = Array.from(e.target.files);
+    setFiles(elegidos);
+    setUploadedFiles([]);
+    setErrorExtraccion('');
+    if (elegidos.length === 0) return;
+
+    const tooBig = elegidos.find((f) => f.size > MAX_FILE_BYTES);
+    if (tooBig) { setErrorExtraccion(`"${tooBig.name}" pesa demasiado (máx. 8MB por archivo).`); return; }
+
+    setExtrayendo(true);
+    try {
+      const subidos = [];
+      for (const file of elegidos) subidos.push(await uploadAttachment(file, form.branch));
+      setUploadedFiles(subidos);
+
+      const extraibles = subidos.filter((f) => f.type === 'application/pdf' || f.type?.startsWith('image/'));
+      if (extraibles.length > 0) {
+        const token = await getIdToken();
+        const res = await fetch('/api/extraer-publicidad', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ urls: extraibles.map((f) => f.src) }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'No se pudo leer el archivo.');
+        const ex = data.extraido;
+        setForm((f) => ({
+          ...f,
+          fecha: ex.fecha || f.fecha,
+          medio: MEDIOS.includes(ex.medio) ? ex.medio : f.medio,
+          costo: typeof ex.costo === 'number' ? String(ex.costo) : f.costo,
+          desc: ex.descripcion || f.desc,
+        }));
+      }
+    } catch (err) {
+      setErrorExtraccion('No se pudo extraer la información automáticamente: ' + err.message + ' — puedes llenar los campos a mano.');
+    } finally {
+      setExtrayendo(false);
+    }
+  }
   const [pendForm, setPendForm] = useState({ texto: '', branch: '', fecha: '' });
   const [histView, setHistView] = useState('total'); // 'total' | 'anio' | 'mes'
 
@@ -121,24 +172,18 @@ export default function PublicidadPage() {
     e.preventDefault();
     if (!form.fecha) { alert('Elige la fecha en que se hizo la publicidad.'); return; }
 
-    const tooBig = files.find((f) => f.size > MAX_FILE_BYTES);
-    if (tooBig) {
-      alert(`"${tooBig.name}" pesa demasiado (máx. 8MB por archivo). Comprímelo o usa uno más liviano.`);
-      return;
-    }
-
     setUploading(true);
     try {
-      const photoUrls = [];
-      for (const file of files) {
-        photoUrls.push(await uploadAttachment(file, form.branch));
-      }
+      // Los archivos ya se subieron a Storage en handleFilesChange (para
+      // poder extraerles los datos); aquí solo se guarda el registro.
       await addPublicidad({
         branch: form.branch, fecha: form.fecha, medio: form.medio,
-        costo: parseFloat(form.costo) || 0, desc: form.desc.trim(), photos: photoUrls,
+        costo: parseFloat(form.costo) || 0, desc: form.desc.trim(), photos: uploadedFiles,
       });
       setForm({ branch: form.branch, fecha: '', medio: form.medio, costo: '', desc: '' });
       setFiles([]);
+      setUploadedFiles([]);
+      setErrorExtraccion('');
     } catch (err) {
       alert('No se pudo guardar el registro: ' + err.message);
     } finally {
@@ -293,10 +338,14 @@ export default function PublicidadPage() {
               <input type="text" placeholder="Ej: promo de julio" value={form.desc} onChange={(e) => setForm({ ...form, desc: e.target.value })} style={{ width: '100%' }} />
             </div>
             <div className="fg-span5">
-              <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>Fotos o PDF (opcional, máx. 8MB por archivo)</div>
-              <input type="file" accept="image/*,application/pdf" multiple onChange={(e) => setFiles(Array.from(e.target.files))} style={{ fontSize: 11.5, color: 'var(--text-dim)' }} />
+              <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>
+                Factura/comprobante de pago (PDF o foto, máx. 8MB por archivo) — se leen solos con IA
+              </div>
+              <input type="file" accept="image/*,application/pdf" multiple onChange={handleFilesChange} disabled={extrayendo} style={{ fontSize: 11.5, color: 'var(--text-dim)' }} />
+              {extrayendo && <div style={{ fontSize: 12, color: 'var(--gold-light)', marginTop: 6 }}>Leyendo el archivo y llenando fecha, medio, costo y descripción…</div>}
+              {errorExtraccion && <div className="login-error" style={{ marginTop: 6 }}>{errorExtraccion}</div>}
             </div>
-            <button className="btn" type="submit" disabled={uploading}>{uploading ? 'Guardando…' : '+ Agregar'}</button>
+            <button className="btn" type="submit" disabled={uploading || extrayendo}>{uploading ? 'Guardando…' : '+ Agregar'}</button>
           </form>
         </div>
       )}
