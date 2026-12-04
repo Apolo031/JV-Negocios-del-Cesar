@@ -10,6 +10,7 @@ export const SUCURSAL_INFO = {
   'Sinú': { direccion: 'Calle 34 # 1-45, barrio Centro', ciudad: 'Montería', lat: 8.7479, lng: -75.8814 },
   'La Quinta': { direccion: 'Calle 5 # 12-69, local 1, El Centro', ciudad: 'Aguachica', lat: 8.3090, lng: -73.6217 },
   'Metro': { direccion: 'Calle 45 # 1H-114', ciudad: 'Barranquilla', lat: 10.9878, lng: -74.7889 },
+  'Viva': { direccion: 'Carrera 51B # 85-74, local 102, CC Nova Center', ciudad: 'Barranquilla', lat: 10.9878, lng: -74.7889 },
 };
 
 /** Distancia en km entre dos puntos (lat/lng en grados) — fórmula de Haversine. */
