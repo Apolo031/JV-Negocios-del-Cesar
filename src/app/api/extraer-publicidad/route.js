@@ -4,7 +4,7 @@ import { requireAdmin } from '@/lib/apiAuth';
 export const runtime = 'nodejs';
 
 const MAX_BYTES = 8 * 1024 * 1024;
-const MEDIOS = ['Facebook', 'Instagram', 'TikTok', 'Google Ads', 'Volantes / impresos', 'Radio', 'Otro'];
+const MEDIOS_CONOCIDOS = ['Facebook', 'Instagram', 'TikTok', 'Google Ads', 'Volantes / impresos', 'Radio'];
 
 /** Claude a veces envuelve el JSON en una fila de código aunque se le pida que no lo haga. */
 function extractJson(text) {
@@ -18,7 +18,7 @@ const PROMPT = `Estos archivos son de una compra de publicidad de una joyería: 
 Extrae los datos y responde EXCLUSIVAMENTE en formato JSON (sin texto adicional, sin fila de código) con esta estructura exacta:
 {
   "fecha": fecha en que se hizo la publicidad o el pago, en formato "YYYY-MM-DD", o null si no aparece,
-  "medio": uno exacto de esta lista: ${JSON.stringify(MEDIOS)}, el que mejor corresponda (si no se puede determinar, usa "Otro"),
+  "medio": el tipo de canal o concepto de este gasto publicitario. Si es claramente una de estas plataformas, usa EXACTO ese nombre: ${JSON.stringify(MEDIOS_CONOCIDOS)}. Si no es ninguna de esas (ej. patrocinio de un evento, pago a un influencer o comunicador social, vallas, prensa escrita, activación en punto de venta, etc.), NO escribas "Otro" — en su lugar escribe un nombre corto y específico para ese tipo de gasto (2-4 palabras, con mayúscula inicial, SIN fechas, SIN montos, SIN nombres propios de personas), para que gastos futuros del mismo tipo se puedan agrupar bajo el mismo nombre. Ejemplos de ese caso: "Patrocinio de evento", "Influencer", "Vallas publicitarias", "Prensa escrita",
   "costo": número entero en pesos colombianos (el valor total pagado, sin puntos ni comas ni símbolo $), o null si no aparece,
   "descripcion": texto breve (ej. nombre de la campaña, concepto del pago o "Pauta en Instagram — promo septiembre"), o null si no hay nada claro,
   "confianza": "Alta", "Media" o "Baja" según qué tan seguro estás de los valores extraídos

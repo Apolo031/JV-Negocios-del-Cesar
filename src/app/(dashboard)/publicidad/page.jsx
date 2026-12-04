@@ -54,7 +54,10 @@ function openAttachment(p) {
   }
 }
 
-const MEDIOS = ['Facebook', 'Instagram', 'TikTok', 'Google Ads', 'Volantes / impresos', 'Radio', 'Otro'];
+// Punto de partida de sugerencias para el campo "Medio" — no es una lista
+// cerrada: cualquier registro (manual o leído por IA) puede traer un medio
+// nuevo, que a partir de ahí también queda sugerido para los próximos.
+const MEDIOS_BASE = ['Facebook', 'Instagram', 'TikTok', 'Google Ads', 'Volantes / impresos', 'Radio'];
 
 function monthKey(fecha) { return fecha ? fecha.slice(0, 7) : '—'; }
 function yearKey(fecha) { return fecha ? fecha.slice(0, 4) : '—'; }
@@ -74,7 +77,7 @@ export default function PublicidadPage() {
   const { publicidad, pendientes, addPublicidad, deletePublicidad, addPendiente, togglePendiente, deletePendiente } = useData();
 
   const [filterBranch, setFilterBranch] = useState('__ALL__');
-  const [form, setForm] = useState({ branch: BRANCHES[0], fecha: '', medio: 'Facebook', costo: '', desc: '' });
+  const [form, setForm] = useState({ branch: BRANCHES[0], fecha: '', medio: '', costo: '', desc: '' });
   const [files, setFiles] = useState([]);
   const [uploadedFiles, setUploadedFiles] = useState([]); // ya subidos a Storage, listos para guardar con el registro
   const [uploading, setUploading] = useState(false);
@@ -117,7 +120,7 @@ export default function PublicidadPage() {
         setForm((f) => ({
           ...f,
           fecha: ex.fecha || f.fecha,
-          medio: MEDIOS.includes(ex.medio) ? ex.medio : f.medio,
+          medio: (ex.medio || '').trim() || f.medio,
           costo: typeof ex.costo === 'number' ? String(ex.costo) : f.costo,
           desc: ex.descripcion || f.desc,
         }));
@@ -163,6 +166,14 @@ export default function PublicidadPage() {
     return { periodKeys, rows, totales, labelFn: histView === 'anio' ? (k) => (k === '—' ? 'Sin fecha' : k) : monthKeyShort };
   }, [publicidad, histView, yearKeys, keys]);
 
+  // Sugerencias del campo "Medio": la lista base + cualquier medio ya usado
+  // en registros existentes, para que los nombres nuevos (de la IA o
+  // escritos a mano) se reusen en vez de crear uno distinto cada vez.
+  const mediosSugeridos = useMemo(
+    () => [...new Set([...MEDIOS_BASE, ...publicidad.map((p) => p.medio).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'es')),
+    [publicidad]
+  );
+
   const datasets = BRANCHES.map((b) => ({
     label: b, backgroundColor: BRANCH_COLOR[b],
     data: keys.map((k) => publicidad.filter((p) => p.branch === b && monthKey(p.fecha) === k).reduce((s, p) => s + (p.costo || 0), 0)),
@@ -171,16 +182,17 @@ export default function PublicidadPage() {
   async function handleAddPub(e) {
     e.preventDefault();
     if (!form.fecha) { alert('Elige la fecha en que se hizo la publicidad.'); return; }
+    if (!form.medio.trim()) { alert('Escribe el medio (ej. Facebook, Patrocinio de evento…).'); return; }
 
     setUploading(true);
     try {
       // Los archivos ya se subieron a Storage en handleFilesChange (para
       // poder extraerles los datos); aquí solo se guarda el registro.
       await addPublicidad({
-        branch: form.branch, fecha: form.fecha, medio: form.medio,
+        branch: form.branch, fecha: form.fecha, medio: form.medio.trim(),
         costo: parseFloat(form.costo) || 0, desc: form.desc.trim(), photos: uploadedFiles,
       });
-      setForm({ branch: form.branch, fecha: '', medio: form.medio, costo: '', desc: '' });
+      setForm({ branch: form.branch, fecha: '', medio: '', costo: '', desc: '' });
       setFiles([]);
       setUploadedFiles([]);
       setErrorExtraccion('');
@@ -325,9 +337,13 @@ export default function PublicidadPage() {
             </div>
             <div>
               <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>Medio</div>
-              <select value={form.medio} onChange={(e) => setForm({ ...form, medio: e.target.value })} style={{ width: '100%' }}>
-                {MEDIOS.map((m) => <option key={m}>{m}</option>)}
-              </select>
+              <input
+                type="text" list="medios-sugeridos" placeholder="Ej: Facebook, Patrocinio de evento…"
+                value={form.medio} onChange={(e) => setForm({ ...form, medio: e.target.value })} style={{ width: '100%' }}
+              />
+              <datalist id="medios-sugeridos">
+                {mediosSugeridos.map((m) => <option key={m} value={m} />)}
+              </datalist>
             </div>
             <div>
               <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>Costo</div>
