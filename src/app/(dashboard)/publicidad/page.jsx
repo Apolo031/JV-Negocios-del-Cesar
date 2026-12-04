@@ -77,12 +77,31 @@ export default function PublicidadPage() {
   const { publicidad, pendientes, addPublicidad, deletePublicidad, addPendiente, togglePendiente, deletePendiente } = useData();
 
   const [filterBranch, setFilterBranch] = useState('__ALL__');
-  const [form, setForm] = useState({ branch: BRANCHES[0], fecha: '', medio: '', costo: '', desc: '' });
+  // "branches" (array) en vez de una sola sucursal: a veces una misma
+  // factura/comprobante cubre varias sucursales a la vez (ej. un carro valla
+  // que recorre Barranquilla Y Cartagena) y hay que repartir el costo entre
+  // ellas en vez de cargarlo completo a una sola.
+  const [form, setForm] = useState({ branches: [BRANCHES[0]], fecha: '', medio: '', costo: '', desc: '' });
+  const [splits, setSplits] = useState({}); // { [sucursal]: 'costo en texto' } — solo se usa si hay más de una sucursal elegida
   const [files, setFiles] = useState([]);
   const [uploadedFiles, setUploadedFiles] = useState([]); // ya subidos a Storage, listos para guardar con el registro
   const [uploading, setUploading] = useState(false);
   const [extrayendo, setExtrayendo] = useState(false);
   const [errorExtraccion, setErrorExtraccion] = useState('');
+
+  function toggleBranch(b) {
+    setForm((f) => {
+      const yaEstaba = f.branches.includes(b);
+      const branches = yaEstaba ? f.branches.filter((x) => x !== b) : [...f.branches, b];
+      return { ...f, branches: branches.length ? branches : f.branches }; // siempre debe quedar al menos una
+    });
+  }
+
+  const costoTotalNum = parseFloat(form.costo) || 0;
+  const divisionPartesIguales = form.branches.length > 1 ? Math.round(costoTotalNum / form.branches.length) : 0;
+  function splitValue(b) { return splits[b] !== undefined ? splits[b] : String(divisionPartesIguales); }
+  function setSplitValue(b, v) { setSplits((s) => ({ ...s, [b]: v })); }
+  const sumaSplits = form.branches.reduce((s, b) => s + (parseFloat(splitValue(b)) || 0), 0);
 
   /**
    * Sube de una vez el PDF/comprobante elegido (así ya queda listo para
@@ -103,7 +122,7 @@ export default function PublicidadPage() {
     setExtrayendo(true);
     try {
       const subidos = [];
-      for (const file of elegidos) subidos.push(await uploadAttachment(file, form.branch));
+      for (const file of elegidos) subidos.push(await uploadAttachment(file, form.branches.join('-')));
       setUploadedFiles(subidos);
 
       const extraibles = subidos.filter((f) => f.type === 'application/pdf' || f.type?.startsWith('image/'));
@@ -186,13 +205,30 @@ export default function PublicidadPage() {
 
     setUploading(true);
     try {
+      const desc = form.desc.trim();
       // Los archivos ya se subieron a Storage en handleFilesChange (para
-      // poder extraerles los datos); aquí solo se guarda el registro.
-      await addPublicidad({
-        branch: form.branch, fecha: form.fecha, medio: form.medio.trim(),
-        costo: parseFloat(form.costo) || 0, desc: form.desc.trim(), photos: uploadedFiles,
-      });
-      setForm({ branch: form.branch, fecha: '', medio: '', costo: '', desc: '' });
+      // poder extraerles los datos); aquí solo se guarda el registro — uno
+      // por sucursal cuando la factura/comprobante cubre varias a la vez,
+      // cada uno con su parte del costo (igual o ajustada a mano) y una nota
+      // de con cuáles otras sucursales se compartió.
+      if (form.branches.length === 1) {
+        await addPublicidad({
+          branch: form.branches[0], fecha: form.fecha, medio: form.medio.trim(),
+          costo: costoTotalNum, desc, photos: uploadedFiles,
+        });
+      } else {
+        for (const b of form.branches) {
+          const otras = form.branches.filter((x) => x !== b).join(', ');
+          await addPublicidad({
+            branch: b, fecha: form.fecha, medio: form.medio.trim(),
+            costo: parseFloat(splitValue(b)) || 0,
+            desc: desc + (desc ? ' ' : '') + `· factura compartida con ${otras}`,
+            photos: uploadedFiles,
+          });
+        }
+      }
+      setForm({ branches: form.branches, fecha: '', medio: '', costo: '', desc: '' });
+      setSplits({});
       setFiles([]);
       setUploadedFiles([]);
       setErrorExtraccion('');
@@ -325,11 +361,21 @@ export default function PublicidadPage() {
         <div className="panel">
           <div className="panel-head"><h3>Nuevo registro de publicidad</h3></div>
           <form onSubmit={handleAddPub} className="form-grid">
-            <div>
-              <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>Sucursal</div>
-              <select value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} style={{ width: '100%' }}>
-                {BRANCHES.map((b) => <option key={b}>{b}</option>)}
-              </select>
+            <div className="fg-span2">
+              <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>
+                Sucursal(es) — elige varias si la factura/comprobante es compartido
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {BRANCHES.map((b) => (
+                  <button
+                    key={b} type="button" onClick={() => toggleBranch(b)}
+                    className={`btn-toggle${form.branches.includes(b) ? ' active' : ''}`}
+                    style={{ border: `1px solid ${form.branches.includes(b) ? 'var(--gold)' : 'var(--border)'}` }}
+                  >
+                    {b}
+                  </button>
+                ))}
+              </div>
             </div>
             <div>
               <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>Fecha</div>
@@ -346,13 +392,41 @@ export default function PublicidadPage() {
               </datalist>
             </div>
             <div>
-              <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>Costo</div>
+              <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>
+                {form.branches.length > 1 ? 'Costo total' : 'Costo'}
+              </div>
               <input type="number" step="any" placeholder="0" value={form.costo} onChange={(e) => setForm({ ...form, costo: e.target.value })} style={{ width: '100%' }} />
             </div>
             <div className="fg-span2">
               <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>Descripción</div>
               <input type="text" placeholder="Ej: promo de julio" value={form.desc} onChange={(e) => setForm({ ...form, desc: e.target.value })} style={{ width: '100%' }} />
             </div>
+            {form.branches.length > 1 && (
+              <div className="fg-span5" style={{ background: 'var(--surface-2)', borderRadius: 8, padding: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-dimmer)' }}>
+                    Costo total dividido entre {form.branches.length} sucursales — ajusta cada valor si no es en partes iguales
+                  </div>
+                  <button type="button" className="btn-outline" onClick={() => setSplits({})} style={{ fontSize: 11, padding: '4px 10px' }}>
+                    Dividir en partes iguales
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  {form.branches.map((b) => (
+                    <div key={b}>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-dimmer)', marginBottom: 4 }}>{b}</div>
+                      <input
+                        type="number" step="any" value={splitValue(b)} onChange={(e) => setSplitValue(b, e.target.value)}
+                        style={{ width: 130 }}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div style={{ fontSize: 11, color: sumaSplits !== costoTotalNum ? 'var(--gold-light)' : 'var(--text-dimmer)', marginTop: 8 }}>
+                  Suma de la división: {fmtMoney(sumaSplits)}{sumaSplits !== costoTotalNum && ` (el costo total es ${fmtMoney(costoTotalNum)})`}
+                </div>
+              </div>
+            )}
             <div className="fg-span5">
               <div style={{ fontSize: 11, color: 'var(--text-dimmer)', marginBottom: 5 }}>
                 Factura/comprobante de pago (PDF o foto, máx. 8MB por archivo) — se leen solos con IA
